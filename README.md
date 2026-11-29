@@ -45,7 +45,7 @@ Retrieval becomes only one component of a much larger Context Engineering Platfo
 
 ### Prerequisites
 
-- Rust ≥ 1.90
+- Rust ≥ 1.94.0
 - Docker & Docker Compose ≥ 2.20
 
 ### Clone

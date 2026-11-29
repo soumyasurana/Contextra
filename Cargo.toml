@@ -35,7 +35,7 @@ edition = "2024"
 license = "MIT"
 authors = ["Soumya Surana"]
 repository = "https://github.com/soumyasurana/Contextra"
-rust-version = "1.90"
+rust-version = "1.94.0"
 
 [workspace.dependencies]
 http = "1"

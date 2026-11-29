@@ -43,6 +43,9 @@ services:
 
   gateway:
     image: ghcr.io/soumyasurana/contextra-gateway:latest
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile.gateway
     container_name: contextra-gateway
     restart: unless-stopped
     ports:
@@ -64,6 +67,9 @@ services:
 
   worker:
     image: ghcr.io/soumyasurana/contextra-worker:latest
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile.worker
     container_name: contextra-worker
     restart: unless-stopped
     environment:
@@ -82,6 +88,9 @@ services:
 
   web:
     image: ghcr.io/soumyasurana/contextra-web:latest
+    build:
+      context: ../..
+      dockerfile: deployments/docker/Dockerfile.web
     container_name: contextra-web
     restart: unless-stopped
     ports:

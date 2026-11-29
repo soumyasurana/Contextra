@@ -12,7 +12,7 @@ This document defines the development standards and **local setup instructions**
 
 | Tool | Version | Purpose |
 |------|---------|---------|
-| Rust | ≥ 1.90 | Build the workspace |
+| Rust | ≥ 1.94.0 | Build the workspace |
 | Docker | ≥ 24 | Run infrastructure services |
 | Docker Compose | ≥ 2.20 | Orchestrate local stack |
 | `curl` / `jq` | any | Manual API testing |
