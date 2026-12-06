@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Code2,
@@ -29,6 +29,15 @@ export default function PromptStudioPage() {
   });
   const [testResult, setTestResult] = useState<string | null>(null);
   const [createModalOpen, setCreateModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (!createModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCreateModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [createModalOpen]);
 
   // Form state
   const [newName, setNewName] = useState('');
@@ -68,6 +77,7 @@ export default function PromptStudioPage() {
 
     addPromptTemplate(newP);
     setEditorText(newP.template_text);
+    setTestResult(null);
     setCreateModalOpen(false);
     setNewName('');
     setNewDesc('');

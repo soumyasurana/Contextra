@@ -45,15 +45,24 @@ export default function ChatPage() {
 
       setPendingMessage({ conversationId, text });
       await api.sendMessage(conversationId, text, settings.api_key, settings.gateway_url);
-      setInput('');
-      if (useAppStore.getState().settings === settings) await fetchMessages(conversationId);
+      const current = useAppStore.getState();
+      if (current.settings === settings && current.activeConversationId === conversationId) {
+        setInput('');
+        await fetchMessages(conversationId);
+      }
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not send the message.';
-      setSendError(message);
-      toast.error(message);
+      const current = useAppStore.getState();
+      if (current.settings === settings && (!conversationId || current.activeConversationId === conversationId)) {
+        const message = error instanceof Error ? error.message : 'Could not send the message.';
+        setSendError(message);
+        toast.error(message);
+      }
     } finally {
       setPendingMessage(null);
-      setChatPending(false);
+      const current = useAppStore.getState();
+      if (current.settings === settings && (!conversationId || current.activeConversationId === conversationId)) {
+        setChatPending(false);
+      }
     }
   }
 

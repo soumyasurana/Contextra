@@ -182,7 +182,13 @@ impl GatewayService for ProductionGatewayService {
 
         let docs = self
             .doc_repo
-            .list(collection_id, limit_i64, offset_i64)
+            .list_filtered(
+                collection_id,
+                filter.tag.as_deref(),
+                filter.owner.as_deref(),
+                limit_i64,
+                offset_i64,
+            )
             .await?;
         let has_more = docs.len() > limit;
         let items: Vec<DocumentResource> = docs
@@ -264,7 +270,12 @@ impl GatewayService for ProductionGatewayService {
             return Err(error);
         }
 
-        Ok(DocumentResource::from(result.document))
+        let mut document = result.document;
+        document.metadata.insert(
+            "chunks_count".into(),
+            serde_json::json!(result.chunks.len()),
+        );
+        Ok(DocumentResource::from(document))
     }
 
     async fn list_collections(
@@ -353,9 +364,19 @@ impl GatewayService for ProductionGatewayService {
         id: CollectionId,
         request: CreateCollectionRequest,
     ) -> Result<CollectionResource, ContextraError> {
+        let existing = self
+            .col_repo
+            .get(id)
+            .await?
+            .ok_or_else(|| ContextraError::NotFound(format!("Collection {id} not found")))?;
+        let mut merged_metadata = existing.metadata;
+        for (key, value) in request.metadata {
+            merged_metadata.insert(key, value);
+        }
+
         let updated = self
             .col_repo
-            .update(id, request.name.trim(), &request.metadata)
+            .update(id, request.name.trim(), &merged_metadata)
             .await?
             .ok_or_else(|| ContextraError::NotFound(format!("Collection {id} not found")))?;
         Ok(CollectionResource {

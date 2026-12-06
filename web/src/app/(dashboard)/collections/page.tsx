@@ -74,6 +74,15 @@ export default function CollectionsPage() {
     setDescription('');
   };
 
+  useEffect(() => {
+    if (!createModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSubmitting) closeModal();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [createModalOpen, isSubmitting]);
+
   return (
     <div className="space-y-6">
       {/* Header */}

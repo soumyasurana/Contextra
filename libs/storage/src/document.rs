@@ -138,39 +138,38 @@ impl DocumentRepository {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<Document>, ContextraError> {
-        let records = if let Some(cid) = collection_id {
-            sqlx::query_as::<_, DocumentRow>(
-                r#"
-                SELECT id, collection_id, content, metadata || jsonb_build_object(
-                    'chunks_count', (SELECT COUNT(*) FROM chunks WHERE document_id = documents.id)
-                ) AS metadata
-                FROM documents
-                WHERE collection_id = $1
-                ORDER BY id
-                LIMIT $2 OFFSET $3
-                "#,
-            )
-            .bind(Uuid::from(cid))
-            .bind(limit)
-            .bind(offset)
-            .fetch_all(self.pool.inner())
+        self.list_filtered(collection_id, None, None, limit, offset)
             .await
-        } else {
-            sqlx::query_as::<_, DocumentRow>(
-                r#"
-                SELECT id, collection_id, content, metadata || jsonb_build_object(
-                    'chunks_count', (SELECT COUNT(*) FROM chunks WHERE document_id = documents.id)
-                ) AS metadata
-                FROM documents
-                ORDER BY id
-                LIMIT $1 OFFSET $2
-                "#,
-            )
-            .bind(limit)
-            .bind(offset)
-            .fetch_all(self.pool.inner())
-            .await
-        }
+    }
+
+    pub async fn list_filtered(
+        &self,
+        collection_id: Option<CollectionId>,
+        tag: Option<&str>,
+        owner: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<Document>, ContextraError> {
+        let records = sqlx::query_as::<_, DocumentRow>(
+            r#"
+            SELECT id, collection_id, content, metadata || jsonb_build_object(
+                'chunks_count', (SELECT COUNT(*) FROM chunks WHERE document_id = documents.id)
+            ) AS metadata
+            FROM documents
+            WHERE ($1::uuid IS NULL OR collection_id = $1)
+              AND ($2::text IS NULL OR metadata->>'tag' = $2 OR (jsonb_typeof(metadata->'tags') = 'array' AND metadata->'tags' ? $2))
+              AND ($3::text IS NULL OR metadata->>'owner' = $3)
+            ORDER BY id
+            LIMIT $4 OFFSET $5
+            "#,
+        )
+        .bind(collection_id.map(Uuid::from))
+        .bind(tag)
+        .bind(owner)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(self.pool.inner())
+        .await
         .map_err(|e| ContextraError::StorageError(format!("Failed to list documents: {}", e)))?;
 
         let mut documents = Vec::new();

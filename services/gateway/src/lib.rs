@@ -820,8 +820,26 @@ impl TokenBucketRateLimiter {
     }
 
     pub fn allow(&self, key: &str) -> bool {
+        const MAX_BUCKETS: usize = 10_000;
         let now = Instant::now();
-        let mut buckets = self.buckets.lock().unwrap();
+        let mut buckets = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
+
+        if !buckets.contains_key(key) && buckets.len() >= MAX_BUCKETS {
+            let stale_after = self
+                .refill_every
+                .saturating_mul(self.capacity)
+                .max(Duration::from_secs(60));
+            buckets.retain(|_, b| now.duration_since(b.last_refill) < stale_after);
+            if buckets.len() >= MAX_BUCKETS
+                && let Some(oldest_key) = buckets
+                    .iter()
+                    .min_by_key(|(_, b)| b.last_refill)
+                    .map(|(k, _)| k.clone())
+            {
+                buckets.remove(&oldest_key);
+            }
+        }
+
         let bucket = buckets.entry(key.to_string()).or_insert(Bucket {
             tokens: self.capacity,
             last_refill: now,

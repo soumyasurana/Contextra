@@ -34,7 +34,8 @@ export async function proxyGateway(request: Request): Promise<Response> {
       const value = upstream.headers.get(name);
       if (value) forwarded.set(name, value);
     }
-    return new Response(upstream.body, { status: upstream.status, headers: forwarded });
+    const body = [101, 204, 205, 304].includes(upstream.status) ? null : upstream.body;
+    return new Response(body, { status: upstream.status, headers: forwarded });
   } catch {
     return Response.json({ error: { message: 'The web proxy could not reach the gateway.' } }, { status: 502 });
   }

@@ -60,6 +60,23 @@ function DocumentRegistry() {
   };
 
   useEffect(() => {
+    if (!uploadModalOpen && !selectedDoc) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (uploadModalOpen && !isSubmitting) {
+        setUploadModalOpen(false);
+        setName('');
+        setContent('');
+        setTargetCollection('');
+      } else if (selectedDoc) {
+        router.replace('/documents', { scroll: false });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [uploadModalOpen, isSubmitting, selectedDoc, router]);
+
+  useEffect(() => {
     fetchDocuments();
     fetchCollections();
   }, [fetchDocuments, fetchCollections]);
@@ -274,6 +291,7 @@ function DocumentRegistry() {
                     className="mt-1 block w-full text-zinc-400"
                     onChange={async (event) => {
                       const file = event.target.files?.[0];
+                      event.target.value = '';
                       if (!file) return;
                       if (file.size > 250_000) {
                         toast.error('Select a text file smaller than 250 KB.');
@@ -373,7 +391,12 @@ function DocumentRegistry() {
                     <div className="flex justify-between gap-2 text-zinc-400">
                       <span>Collection</span>
                       <span className="text-indigo-400 font-mono truncate max-w-[200px]">
-                        {collectionNames.get(selectedDoc.collection_id) || selectedDoc.collection_id || 'Unassigned'}
+                        {collectionNames.get(selectedDoc.collection_id) ||
+                          selectedDoc.collection_name ||
+                          (selectedDoc.collection_id &&
+                          selectedDoc.collection_id !== '00000000-0000-0000-0000-000000000000'
+                            ? selectedDoc.collection_id
+                            : 'Unassigned')}
                       </span>
                     </div>
                     <div className="flex justify-between gap-2 text-zinc-400">

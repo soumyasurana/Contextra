@@ -182,8 +182,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let mut current_conv_id = args.conversation_id;
                 if let Some(ref c) = client
                     && current_conv_id.is_none()
-                    && let Ok(conv) = c.create_conversation(Some("CLI Session".into())).await
                 {
+                    let conv = c.create_conversation(Some("CLI Session".into())).await?;
                     current_conv_id = Some(conv.id);
                 }
 
@@ -218,6 +218,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             Ok(resp) => println!("Assistant: {}\n", resp.message),
                             Err(e) => eprintln!("Error: {e}\n"),
                         }
+                    } else {
+                        eprintln!("Error: no active conversation ID\n");
                     }
                 }
             }

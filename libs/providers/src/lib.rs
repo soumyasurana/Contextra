@@ -141,7 +141,7 @@ pub struct ChatRequest {
     pub stop: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<ChatTool>,
-    #[serde(default, skip_serializing)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_choice: Option<ToolChoice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user: Option<String>,
@@ -554,16 +554,13 @@ impl LLMProvider for OpenAIProvider {
 
         Ok(Box::pin(async_stream::try_stream! {
             let mut stream = byte_stream;
-            let mut buffer = String::new();
+            let mut buffer = SseBuffer::default();
 
             while let Some(chunk) = stream.next().await {
                 let bytes = chunk.map_err(ProviderError::from)?;
-                buffer.push_str(&String::from_utf8_lossy(&bytes));
+                buffer.push_bytes(&bytes);
 
-                while let Some(event_end) = buffer.find("\n\n") {
-                    let event = buffer[..event_end].to_string();
-                    buffer = buffer[event_end + 2..].to_string();
-
+                while let Some(event) = buffer.next_event()? {
                     if let Some(data) = parse_sse_data(&event) {
                         if data == "[DONE]" {
                             return;
@@ -579,7 +576,7 @@ impl LLMProvider for OpenAIProvider {
                 }
             }
 
-            if !buffer.trim().is_empty() {
+            if !buffer.is_empty() {
                 Err(ProviderError::Stream(
                     "stream ended with an incomplete SSE event".to_string(),
                 ))?;
@@ -938,30 +935,31 @@ impl LLMProvider for AnthropicProvider {
 
         Ok(Box::pin(async_stream::try_stream! {
             let mut stream = byte_stream;
-            let mut buffer = String::new();
+            let mut buffer = SseBuffer::default();
             let mut id = String::new();
             let mut model = payload.model.clone();
 
             while let Some(chunk) = stream.next().await {
                 let bytes = chunk.map_err(ProviderError::from)?;
-                buffer.push_str(&String::from_utf8_lossy(&bytes));
+                buffer.push_bytes(&bytes);
 
-                while let Some(event_end) = buffer.find("\n\n") {
-                    let event = buffer[..event_end].to_string();
-                    buffer = buffer[event_end + 2..].to_string();
-
+                while let Some(event) = buffer.next_event()? {
                     if let Some(data) = parse_sse_data(&event) {
                         let anthropic_event = serde_json::from_str::<AnthropicStreamEvent>(&data)
                             .map_err(ProviderError::from)?;
 
-                        if let Some(chunk) = anthropic_event.into_chat_chunk(&mut id, &mut model) {
+                        if let AnthropicStreamEvent::Error { error } = anthropic_event {
+                            Err(ProviderError::Stream(error.to_string()))?;
+                        } else if let Some(chunk) =
+                            anthropic_event.into_chat_chunk(&mut id, &mut model)
+                        {
                             yield chunk;
                         }
                     }
                 }
             }
 
-            if !buffer.trim().is_empty() {
+            if !buffer.is_empty() {
                 Err(ProviderError::Stream(
                     "stream ended with an incomplete SSE event".to_string(),
                 ))?;
@@ -1220,6 +1218,11 @@ enum AnthropicStreamEvent {
     },
     MessageStop,
     Ping,
+    Error {
+        error: Value,
+    },
+    #[serde(other)]
+    Unknown,
 }
 
 impl AnthropicStreamEvent {
@@ -1317,7 +1320,11 @@ impl AnthropicStreamEvent {
                 finish_reason: delta.stop_reason,
                 usage: usage.map(TokenUsage::from),
             }),
-            Self::ContentBlockStop { .. } | Self::MessageStop | Self::Ping => None,
+            Self::ContentBlockStop { .. }
+            | Self::MessageStop
+            | Self::Ping
+            | Self::Error { .. }
+            | Self::Unknown => None,
         }
     }
 }
@@ -1475,16 +1482,13 @@ impl LLMProvider for GeminiProvider {
 
         Ok(Box::pin(async_stream::try_stream! {
             let mut stream = byte_stream;
-            let mut buffer = String::new();
+            let mut buffer = SseBuffer::default();
 
             while let Some(chunk) = stream.next().await {
                 let bytes = chunk.map_err(ProviderError::from)?;
-                buffer.push_str(&String::from_utf8_lossy(&bytes));
+                buffer.push_bytes(&bytes);
 
-                while let Some(event_end) = buffer.find("\n\n") {
-                    let event = buffer[..event_end].to_string();
-                    buffer = buffer[event_end + 2..].to_string();
-
+                while let Some(event) = buffer.next_event()? {
                     if let Some(data) = parse_sse_data(&event) {
                         if data == "[DONE]" {
                             return;
@@ -1500,7 +1504,7 @@ impl LLMProvider for GeminiProvider {
                 }
             }
 
-            if !buffer.trim().is_empty() {
+            if !buffer.is_empty() {
                 Err(ProviderError::Stream(
                     "stream ended with an incomplete SSE event".to_string(),
                 ))?;
@@ -1929,6 +1933,45 @@ fn map_status_error(status: StatusCode, body: String) -> ProviderError {
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::Authentication(body),
         StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimited(body),
         _ => ProviderError::HttpStatus { status, body },
+    }
+}
+
+#[derive(Default)]
+struct SseBuffer {
+    bytes: Vec<u8>,
+}
+
+impl SseBuffer {
+    fn push_bytes(&mut self, chunk: &[u8]) {
+        self.bytes.extend_from_slice(chunk);
+    }
+
+    fn next_event(&mut self) -> Result<Option<String>, ProviderError> {
+        let lf_pos = self.bytes.windows(2).position(|w| w == b"\n\n");
+        let crlf_pos = self.bytes.windows(4).position(|w| w == b"\r\n\r\n");
+
+        let (end, sep_len) = match (lf_pos, crlf_pos) {
+            (Some(l), Some(c)) => {
+                if l < c {
+                    (l, 2)
+                } else {
+                    (c, 4)
+                }
+            }
+            (Some(l), None) => (l, 2),
+            (None, Some(c)) => (c, 4),
+            (None, None) => return Ok(None),
+        };
+
+        let event_bytes: Vec<u8> = self.bytes.drain(..end).collect();
+        self.bytes.drain(..sep_len);
+        let event = String::from_utf8(event_bytes)
+            .map_err(|err| ProviderError::Stream(format!("invalid UTF-8 in SSE event: {err}")))?;
+        Ok(Some(event))
+    }
+
+    fn is_empty(&self) -> bool {
+        self.bytes.iter().all(|b| b.is_ascii_whitespace())
     }
 }
 
@@ -2742,5 +2785,42 @@ mod tests {
             "",
         ]
         .join("\n")
+    }
+
+    #[test]
+    fn sse_buffer_handles_split_utf8_and_crlf_delimiters() {
+        let mut buf = SseBuffer::default();
+        let event = "data: {\"text\":\"héllo 🚀\"}\r\n\r\n";
+        let bytes = event.as_bytes();
+        // Split right in the middle of the multi-byte UTF-8 sequence for '🚀'
+        let split_at = event.find('🚀').unwrap() + 2;
+        buf.push_bytes(&bytes[..split_at]);
+        assert_eq!(buf.next_event().unwrap(), None);
+        buf.push_bytes(&bytes[split_at..]);
+        assert_eq!(
+            buf.next_event().unwrap().as_deref(),
+            Some("data: {\"text\":\"héllo 🚀\"}")
+        );
+        assert!(buf.is_empty());
+    }
+
+    #[test]
+    fn chat_request_serializes_tool_choice() {
+        let mut req = ChatRequest::new("gpt-4o", vec![ChatMessage::user("hi")]);
+        req.tool_choice = Some(ToolChoice::Required);
+        let serialized = serde_json::to_value(&req).unwrap();
+        assert_eq!(serialized["tool_choice"], json!("required"));
+    }
+
+    #[test]
+    fn anthropic_stream_event_handles_error_and_unknown() {
+        let err_ev: AnthropicStreamEvent =
+            serde_json::from_str(r#"{"type":"error","error":{"type":"overloaded_error"}}"#)
+                .unwrap();
+        assert!(matches!(err_ev, AnthropicStreamEvent::Error { .. }));
+
+        let unknown_ev: AnthropicStreamEvent =
+            serde_json::from_str(r#"{"type":"future_event","payload":123}"#).unwrap();
+        assert!(matches!(unknown_ev, AnthropicStreamEvent::Unknown));
     }
 }

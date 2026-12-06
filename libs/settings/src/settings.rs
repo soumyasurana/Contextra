@@ -70,7 +70,11 @@ impl Settings {
             .add_source(File::with_name("configs/default.toml").required(false))
             .add_source(File::with_name(&format!("configs/{}.toml", run_mode)).required(false))
             .add_source(File::with_name("configs/local.toml").required(false))
-            .add_source(Environment::with_prefix(ENV_PREFIX).separator(ENV_SEPARATOR));
+            .add_source(
+                Environment::with_prefix(ENV_PREFIX)
+                    .separator(ENV_SEPARATOR)
+                    .try_parsing(true),
+            );
 
         if let Ok(redis_url) = env::var("REDIS_URL")
             && env::var("CONTEXTRA__REDIS__URL").is_err()
@@ -105,7 +109,12 @@ impl Settings {
         if let Ok(server_port) = env::var("SERVER_PORT")
             && env::var("CONTEXTRA__SERVER__PORT").is_err()
         {
-            builder = builder.set_override("server.port", server_port)?;
+            let port: u16 = server_port.parse().map_err(|_| {
+                SettingsError::Load(config::ConfigError::Message(format!(
+                    "invalid SERVER_PORT value: '{server_port}'"
+                )))
+            })?;
+            builder = builder.set_override("server.port", port)?;
         }
 
         for (name, field) in [
@@ -328,5 +337,35 @@ mod tests {
                 assert!(Settings::check_env_key_collisions().is_ok());
             },
         );
+    }
+
+    #[test]
+    fn test_settings_load_parses_numeric_and_bool_env_vars()
+    -> Result<(), Box<dyn std::error::Error>> {
+        temp_env::with_vars(
+            [
+                ("SERVER_HOST", Some("127.0.0.1")),
+                ("SERVER_PORT", Some("9191")),
+                ("CONTEXTRA__SERVER__PORT", None),
+                ("CONTEXTRA__SERVER__WORKERS", Some("4")),
+                ("CONTEXTRA__SERVER__ENV", Some("test")),
+                ("CONTEXTRA__SERVER__LOG_LEVEL", Some("info")),
+                ("DATABASE_URL", Some("postgres://localhost/test")),
+                ("CONTEXTRA__DATABASE__MAX_CONNECTIONS", Some("42")),
+                ("REDIS_URL", Some("redis://localhost/")),
+                ("QDRANT_URL", Some("http://localhost:6334")),
+                ("CONTEXTRA__PROVIDERS__PROVIDER", Some("openai")),
+                ("CONTEXTRA__TELEMETRY__ENABLED", Some("true")),
+            ],
+            || -> Result<(), Box<dyn std::error::Error>> {
+                let settings = Settings::load()?;
+                assert_eq!(settings.server.port, 9191);
+                assert_eq!(settings.server.workers, 4);
+                assert_eq!(settings.database.max_connections, 42);
+                assert!(settings.telemetry.enabled);
+                Ok(())
+            },
+        )?;
+        Ok(())
     }
 }

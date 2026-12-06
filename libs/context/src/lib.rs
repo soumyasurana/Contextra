@@ -392,17 +392,21 @@ fn recency_score(metadata: &Metadata, index: usize, total: usize) -> f32 {
         return score.clamp(0.0, 1.0);
     }
 
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs_f64())
+        .unwrap_or(0.0);
+
     for key in [
         "updated_at_epoch_seconds",
         "created_at_epoch_seconds",
         "timestamp_epoch_seconds",
     ] {
-        if let Some(epoch) = metadata
-            .get(key)
-            .and_then(|value| value.as_f64())
-            .map(|value| value as f32)
+        if let Some(epoch) = metadata.get(key).and_then(|value| value.as_f64())
+            && epoch.is_finite()
         {
-            return (epoch / (epoch + 86_400.0)).clamp(0.0, 1.0);
+            let age_secs = (now_secs - epoch).max(0.0);
+            return (1.0 / (1.0 + age_secs / 86_400.0)).clamp(0.0, 1.0) as f32;
         }
     }
 
@@ -712,5 +716,33 @@ mod tests {
             content: content.to_string(),
             metadata: Metadata::new(),
         }
+    }
+
+    #[test]
+    fn recency_score_uses_age_and_handles_invalid_values() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64();
+
+        let mut fresh = Metadata::new();
+        fresh.insert("updated_at_epoch_seconds".into(), json!(now));
+        let fresh_score = recency_score(&fresh, 0, 1);
+        assert!(fresh_score > 0.99);
+
+        let mut week_old = Metadata::new();
+        week_old.insert(
+            "updated_at_epoch_seconds".into(),
+            json!(now - 7.0 * 86_400.0),
+        );
+        let old_score = recency_score(&week_old, 0, 1);
+        assert!(old_score < 0.2 && old_score > 0.1);
+        assert!(fresh_score > old_score);
+
+        let mut neg = Metadata::new();
+        neg.insert("updated_at_epoch_seconds".into(), json!(-86_400.0));
+        let neg_score = recency_score(&neg, 0, 1);
+        assert!(neg_score.is_finite());
+        assert!((0.0..=1.0).contains(&neg_score));
     }
 }

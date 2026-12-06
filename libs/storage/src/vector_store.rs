@@ -349,6 +349,9 @@ impl VectorStore for InMemoryVectorStore {
                     collection.vector_size
                 )));
             }
+        }
+
+        for record in records {
             collection.records.insert(record.id, record.clone());
         }
 
@@ -457,5 +460,33 @@ mod tests {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<QdrantVectorStore>();
         assert_send_sync::<InMemoryVectorStore>();
+    }
+
+    #[tokio::test]
+    async fn in_memory_store_upsert_is_atomic_on_dimension_mismatch()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let store = InMemoryVectorStore::new();
+        let collection = "atomic-test";
+        store.create_collection(collection, 3).await?;
+
+        let valid = VectorRecord {
+            id: Uuid::now_v7(),
+            embedding: vec![1.0, 0.0, 0.0],
+            payload: HashMap::new(),
+        };
+        let invalid = VectorRecord {
+            id: Uuid::now_v7(),
+            embedding: vec![1.0, 0.0],
+            payload: HashMap::new(),
+        };
+
+        let result = store.upsert_vectors(collection, &[valid, invalid]).await;
+        assert!(matches!(result, Err(ContextraError::Validation(_))));
+        let results = store.search(collection, &[1.0, 0.0, 0.0], 10).await?;
+        assert!(
+            results.is_empty(),
+            "failed batch should not leave partial writes"
+        );
+        Ok(())
     }
 }

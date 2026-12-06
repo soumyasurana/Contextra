@@ -82,6 +82,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       collections: [], collectionsError: null,
       conversations: [], conversationsCount: 0, conversationsError: null,
       activeConversationId: '', messages: [], messagesLoading: false, messagesError: null,
+      chatPending: false,
     }));
     void get().checkApiHealth();
   },
@@ -157,7 +158,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   setActiveConversationId: (id) => {
     if (get().activeConversationId === id) return;
     requests.messages++;
-    set({ activeConversationId: id, messages: [], messagesLoading: false, messagesError: null });
+    set({
+      activeConversationId: id,
+      messages: [],
+      messagesLoading: false,
+      messagesError: null,
+      chatPending: false,
+    });
   },
   fetchMessages: async (conversationId) => {
     const { settings, activeConversationId } = get();
